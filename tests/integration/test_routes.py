@@ -124,7 +124,7 @@ def test_me_without_valid_token(headers, expected_error):
     assert response.json()["error"] == expected_error
 
 
-@pytest.mark.parametrize("path", ["/register", "/login"])
+@pytest.mark.parametrize("path", ["/register", "/login", "/dashboard"])
 def test_pages_load(path):
     """The register and login pages are served."""
     response = client.get(path)
@@ -134,44 +134,84 @@ def test_pages_load(path):
 
 # ---------- Calculation routes (BREAD) ----------
 
+def auth_headers(username="alice"):
+    """Register and log in a user, and return the header that carries their token."""
+    user = {"username": username, "email": f"{username}@example.com", "password": "secret123"}
+    client.post("/users/register", json=user)
+    token = client.post(
+        "/users/login", json={"email": user["email"], "password": "secret123"}
+    ).json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def add(headers, a=2, b=3, calc_type="Add"):
+    """Add a calculation as the user whose token is in headers."""
+    return client.post("/calculations", json={"a": a, "b": b, "type": calc_type}, headers=headers)
+
+
 def test_full_bread_flow():
     """Add, read, browse, edit, and delete one calculation."""
-    user_id = register_alice()
+    headers = auth_headers()
 
     # Add
-    response = client.post("/calculations", json={"a": 2, "b": 3, "type": "Add", "user_id": user_id})
+    response = add(headers)
     assert response.status_code == 201
     calc = response.json()
     assert calc["result"] == 5
     calc_id = calc["id"]
 
     # Read
-    response = client.get(f"/calculations/{calc_id}")
+    response = client.get(f"/calculations/{calc_id}", headers=headers)
     assert response.status_code == 200
     assert response.json()["type"] == "Add"
 
     # Browse
-    response = client.get("/calculations")
+    response = client.get("/calculations", headers=headers)
     assert response.status_code == 200
     assert len(response.json()) == 1
 
-    # Edit
-    response = client.put(f"/calculations/{calc_id}", json={"a": 4, "b": 5, "type": "Multiply"})
+    # Edit (and check the change was saved)
+    response = client.put(
+        f"/calculations/{calc_id}", json={"a": 4, "b": 5, "type": "Multiply"}, headers=headers
+    )
     assert response.status_code == 200
     assert response.json()["result"] == 20
-    assert response.json()["type"] == "Multiply"
+    assert client.get(f"/calculations/{calc_id}", headers=headers).json()["result"] == 20
 
     # Delete
-    response = client.delete(f"/calculations/{calc_id}")
+    response = client.delete(f"/calculations/{calc_id}", headers=headers)
     assert response.status_code == 204
-    assert client.get(f"/calculations/{calc_id}").status_code == 404
+    assert client.get(f"/calculations/{calc_id}", headers=headers).status_code == 404
 
 
 def test_browse_empty():
-    """Browse returns an empty list when there are no calculations."""
-    response = client.get("/calculations")
+    """Browse returns an empty list for a user with no calculations."""
+    response = client.get("/calculations", headers=auth_headers())
     assert response.status_code == 200
     assert response.json() == []
+
+
+def test_browse_only_shows_own_calculations():
+    """Each user only sees their own calculations."""
+    alice = auth_headers("alice")
+    bob = auth_headers("bob")
+    add(alice, 1, 1)
+    add(alice, 2, 2)
+    add(bob, 3, 3)
+    assert len(client.get("/calculations", headers=alice).json()) == 2
+    bob_calcs = client.get("/calculations", headers=bob).json()
+    assert len(bob_calcs) == 1
+    assert bob_calcs[0]["result"] == 6
+
+
+def test_delete_does_not_affect_other_calculations():
+    """Deleting one calculation leaves the others alone."""
+    headers = auth_headers()
+    first_id = add(headers, 1, 1).json()["id"]
+    second_id = add(headers, 2, 2).json()["id"]
+    client.delete(f"/calculations/{first_id}", headers=headers)
+    remaining = client.get("/calculations", headers=headers).json()
+    assert [calc["id"] for calc in remaining] == [second_id]
 
 
 @pytest.mark.parametrize("calc_type, a, b, expected", [
@@ -182,10 +222,7 @@ def test_browse_empty():
 ])
 def test_add_each_type(calc_type, a, b, expected):
     """Every calculation type is computed and saved correctly."""
-    user_id = register_alice()
-    response = client.post(
-        "/calculations", json={"a": a, "b": b, "type": calc_type, "user_id": user_id}
-    )
+    response = add(auth_headers(), a, b, calc_type)
     assert response.status_code == 201
     assert response.json()["result"] == expected
 
@@ -198,37 +235,80 @@ def test_add_each_type(calc_type, a, b, expected):
 ])
 def test_add_invalid_data(bad_data):
     """Invalid calculation data is rejected with 400 and nothing is saved."""
-    user_id = register_alice()
-    response = client.post("/calculations", json={**bad_data, "user_id": user_id})
+    headers = auth_headers()
+    response = client.post("/calculations", json=bad_data, headers=headers)
     assert response.status_code == 400
     assert "error" in response.json()
-    assert client.get("/calculations").json() == []
+    assert client.get("/calculations", headers=headers).json() == []
 
 
-def test_add_for_unknown_user():
-    """A calculation for a user that doesn't exist returns 404."""
-    response = client.post("/calculations", json={"a": 1, "b": 2, "type": "Add", "user_id": 999})
-    assert response.status_code == 404
-    assert response.json()["error"] == "User not found"
+def test_add_ignores_user_id_in_request():
+    """The owner comes from the token, so a user can't add to someone else's account."""
+    alice = auth_headers("alice")
+    bob = auth_headers("bob")
+    bob_id = client.get("/users/me", headers=bob).json()["id"]
+    response = client.post(
+        "/calculations", json={"a": 1, "b": 2, "type": "Add", "user_id": bob_id}, headers=alice
+    )
+    assert response.status_code == 201
+    assert response.json()["user_id"] != bob_id
+    assert client.get("/calculations", headers=bob).json() == []
+
+
+@pytest.mark.parametrize("method, path", [
+    ("get", "/calculations"),
+    ("get", "/calculations/1"),
+    ("put", "/calculations/1"),
+    ("post", "/calculations"),
+    ("delete", "/calculations/1"),
+])
+def test_routes_require_login(method, path):
+    """Every calculation route returns 401 without a token."""
+    if method in ("put", "post"):
+        response = getattr(client, method)(path, json={"a": 1, "b": 2, "type": "Add"})
+    else:
+        response = getattr(client, method)(path)
+    assert response.status_code == 401
+    assert response.json()["error"] == "Not authenticated"
 
 
 @pytest.mark.parametrize("method", ["get", "put", "delete"])
 def test_missing_calculation_returns_404(method):
     """Read, Edit, and Delete return 404 for an id that doesn't exist."""
+    headers = auth_headers()
     if method == "put":
-        response = client.put("/calculations/999", json={"a": 1, "b": 2, "type": "Add"})
+        response = client.put(
+            "/calculations/999", json={"a": 1, "b": 2, "type": "Add"}, headers=headers
+        )
     else:
-        response = getattr(client, method)("/calculations/999")
+        response = getattr(client, method)("/calculations/999", headers=headers)
     assert response.status_code == 404
     assert response.json()["error"] == "Calculation not found"
 
 
+@pytest.mark.parametrize("method", ["get", "put", "delete"])
+def test_cannot_access_another_users_calculation(method):
+    """A user can't read, edit, or delete someone else's calculation."""
+    alice = auth_headers("alice")
+    bob = auth_headers("bob")
+    calc_id = add(alice).json()["id"]
+    if method == "put":
+        response = client.put(
+            f"/calculations/{calc_id}", json={"a": 9, "b": 9, "type": "Add"}, headers=bob
+        )
+    else:
+        response = getattr(client, method)(f"/calculations/{calc_id}", headers=bob)
+    assert response.status_code == 404
+    # Alice's calculation is unchanged
+    assert client.get(f"/calculations/{calc_id}", headers=alice).json()["result"] == 5
+
+
 def test_edit_with_invalid_data():
     """Editing with invalid data is rejected and the calculation is unchanged."""
-    user_id = register_alice()
-    calc_id = client.post(
-        "/calculations", json={"a": 2, "b": 3, "type": "Add", "user_id": user_id}
-    ).json()["id"]
-    response = client.put(f"/calculations/{calc_id}", json={"a": 1, "b": 0, "type": "Divide"})
+    headers = auth_headers()
+    calc_id = add(headers).json()["id"]
+    response = client.put(
+        f"/calculations/{calc_id}", json={"a": 1, "b": 0, "type": "Divide"}, headers=headers
+    )
     assert response.status_code == 400
-    assert client.get(f"/calculations/{calc_id}").json()["result"] == 5
+    assert client.get(f"/calculations/{calc_id}", headers=headers).json()["result"] == 5
