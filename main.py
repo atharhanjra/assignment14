@@ -95,6 +95,11 @@ async def login_page(request: Request):
     """Serve the login page."""
     return templates.TemplateResponse("login.html", {"request": request})
 
+@app.get("/dashboard")
+async def dashboard_page(request: Request):
+    """Serve the calculations dashboard page."""
+    return templates.TemplateResponse("dashboard.html", {"request": request})
+
 @app.post("/add", response_model=OperationResponse, responses={400: {"model": ErrorResponse}})
 async def add_route(operation: OperationRequest):
     """
