@@ -58,3 +58,6 @@ class CalculationRead(BaseModel):
     result: float
     user_id: int
     created_at: datetime
+
+class CalculationRequest(CalculationBase):
+    """What a user sends to add or edit a calculation. The owner comes from their token."""

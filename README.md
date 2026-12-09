@@ -4,11 +4,11 @@ A FastAPI calculator app with a secure user model, built for Module 10. Users ar
 
 ## Docker Hub
 
-Image: **https://hub.docker.com/r/atharhanjra/assignment13**
+Image: **https://hub.docker.com/r/atharhanjra/assignment14**
 
 ```
-docker pull atharhanjra/assignment13:latest
-docker run -p 8000:8000 atharhanjra/assignment13:latest
+docker pull atharhanjra/assignment14:latest
+docker run -p 8000:8000 atharhanjra/assignment14:latest
 ```
 
 Then open http://localhost:8000.
@@ -92,12 +92,44 @@ Make sure the database is running and nothing else is using port 8000 (the tests
 
 These open the pages in a browser and check valid registration and login, plus error cases: short password, invalid email, mismatched passwords, duplicate user, and wrong password.
 
+## Calculations Dashboard (Module 14)
+
+All calculation routes now require a JWT, and each user can only see and change their own calculations.
+
+| Method | Route | What it does |
+|---|---|---|
+| GET | `/calculations` | Browse the logged-in user's calculations |
+| GET | `/calculations/{id}` | Read one calculation |
+| PUT | `/calculations/{id}` | Edit a calculation and recompute its result |
+| POST | `/calculations` | Add a calculation |
+| DELETE | `/calculations/{id}` | Delete a calculation |
+
+No token returns 401. Another user's calculation returns 404.
+
+### Running the Application
+
+1. Start the database and the app:
+   ```
+   docker compose up -d db
+   python main.py
+   ```
+2. Register at http://127.0.0.1:8000/register, then log in at http://127.0.0.1:8000/login.
+3. Open http://127.0.0.1:8000/dashboard to add, view, edit, and delete calculations.
+
+The dashboard checks input in the browser first (numbers only, a valid operation, no dividing by zero), and the server checks it again with Pydantic.
+
+### Running the Dashboard Tests
+
+With the database running and nothing else on port 8000:
+
+    pytest tests/e2e/test_calculations_ui.py -v --no-cov
+
 ## Running the Tests Locally
 
 1. Set up the project:
    ```
-   git clone https://github.com/atharhanjra/assignment13.git
-   cd assignment13
+   git clone https://github.com/atharhanjra/assignment14.git
+   cd assignment14
    python3 -m venv venv
    source venv/bin/activate
    pip install -r requirements.txt
@@ -128,4 +160,4 @@ The workflow in `.github/workflows/test.yml` runs on every push to `main`:
 
 1. **test:** runs all tests with a PostgreSQL service container
 2. **security:** builds the Docker image and scans it with Trivy
-3. **deploy:** pushes the image to Docker Hub as `atharhanjra/assignment13`
+3. **deploy:** pushes the image to Docker Hub as `atharhanjra/assignment14`

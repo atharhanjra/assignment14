@@ -29,9 +29,14 @@ def create_calculation(db: Session, calc_in: CalculationCreate) -> Calculation:
     db.refresh(calculation)
     return calculation
 
-def list_calculations(db: Session):
-    """Return every calculation, oldest first."""
-    return db.query(Calculation).order_by(Calculation.id).all()
+def list_calculations(db: Session, user_id: int):
+    """Return every calculation that belongs to one user, oldest first."""
+    return (
+        db.query(Calculation)
+        .filter(Calculation.user_id == user_id)
+        .order_by(Calculation.id)
+        .all()
+    )
 
 
 def get_calculation(db: Session, calc_id: int):
